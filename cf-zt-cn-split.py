@@ -230,6 +230,25 @@ def api_call(method, url, body=None, token=""):
         return e.code, e.read().decode("utf-8", "replace")
 
 
+def api_ok(status, text):
+    """
+    HTTP 状态码 + Cloudflare v4 响应信封双重判定。
+    Cloudflare v4 的 200 也可能带 success:false（业务失败），
+    只看状态码会把失败误报成「同步成功」——上游 85dbd4f1f 踩过，此处吸收。
+    返回 True=真成功；False=任何一环失败。
+    """
+    if status not in (200, 204):
+        return False
+    if status == 204:  # 无 body，视为成功
+        return True
+    try:
+        body = json.loads(text or "{}")
+    except Exception:
+        # 200 但 body 不是 JSON：按保守失败处理（上游语义：解析失败 = 失败）
+        return False
+    return body.get("success", True) is not False
+
+
 def policy_endpoints(base, pols):
     """
     列出 (显示名, exclude 端点 URL)。
@@ -289,7 +308,7 @@ def sync_fallback(purl):
     """
     st, txt = api_call("GET", purl.replace("/exclude", "/fallback_domains"), token=env("CF_API_TOKEN"))
     live = []
-    if st == 200:
+    if api_ok(st, txt):
         try:
             live = json.loads(txt).get("result") or []
         except Exception:
@@ -298,12 +317,12 @@ def sync_fallback(purl):
     merged = list(dict.fromkeys(cur + FALLBACK_EXTRA))
     body = [{"suffix": s} for s in merged]
     st2, txt2 = api_call("PUT", purl.replace("/exclude", "/fallback_domains"), body=body, token=env("CF_API_TOKEN"))
-    if st2 not in (200, 204):
+    if not api_ok(st2, txt2):
         print("❌ fallback 写入失败 %s: %s" % (st2, (txt2 or "")[:300]))
         return False
     st3, txt3 = api_call("GET", purl.replace("/exclude", "/fallback_domains"), token=env("CF_API_TOKEN"))
     got = []
-    if st3 == 200:
+    if api_ok(st3, txt3):
         try:
             got = [x.get("suffix") for x in (json.loads(txt3).get("result") or [])]
         except Exception:
@@ -358,7 +377,7 @@ def main():
     # 取 profile 列表
     if all_profiles:
         st, txt = api_call("GET", base + "/policies", token=token)
-        if st != 200:
+        if not api_ok(st, txt):
             sys.exit("❌ 取 profile 列表失败 %s: %s" % (st, txt[:400]))
         pols = json.loads(txt).get("result") or []
         targets = policy_endpoints(base, pols)
@@ -373,7 +392,7 @@ def main():
         # 先读线上现有条目（PRESERVE 要用）
         st, txt = api_call("GET", purl, token=token)
         live = []
-        if st == 200:
+        if api_ok(st, txt):
             try:
                 live = json.loads(txt).get("result") or []
             except Exception:
@@ -384,11 +403,12 @@ def main():
         v6 = len(payload) - v4
 
         st, txt = api_call("PUT", purl, payload, token=token)
-        if st not in (200, 204):
+        ok1 = api_ok(st, txt)
+        if not ok1:
             print("❌ %s 写入失败 %s: %s" % (pname, st, txt[:300]))
             continue
         st, txt = api_call("GET", purl, token=token)
-        got = (json.loads(txt).get("result") or []) if st == 200 else []
+        got = (json.loads(txt).get("result") or []) if api_ok(st, txt) else []
         got_v6 = sum(1 for e in got if ":" in (e.get("address") or ""))
         print("✅ %-14s 写入 %d 条（v4 %d / v6 %d）→ 回读线上 %d 条（IPv6 %d 条）"
               % (pname, len(payload), v4, v6, len(got), got_v6))
