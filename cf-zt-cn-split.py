@@ -117,6 +117,16 @@ FALLBACK_EXTRA = [
     'moonshot.cn',         # api.moonshot.cn / api.kimi.moonshot.cn
     'sensenova.cn',        # api.sensenova.cn
     'aliyuncs.com',       # dashscope.aliyuncs.com
+    # 字节跳动系独立根域（登录/账号/静态资源链路，2026-12-21 实测 fallback 缺）
+    'snssdk.com',          # 字节统一登录/开放平台
+    'amemv.com',           # 抖音系 App 接口
+    'ibytedtos.com',       # 字节 CDN
+    'byteoversea.com',     # 字节海外
+    'pstatp.com',          # 字节静态资源
+    'zjcdn.com',           # 字节静态资源 CDN
+    'byteimg.com',         # 字节图片 CDN
+    'feilian.com',         # 字节飞连
+    'oklink.com',          # 字节账号链接
 ]
 
 
