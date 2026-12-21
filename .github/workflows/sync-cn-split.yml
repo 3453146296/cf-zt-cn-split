@@ -39,3 +39,37 @@ jobs:
           PRESERVE: '1'
           DRY_RUN: '0'
         run: python cf-zt-cn-split.py
+
+  keepalive:
+    name: Keepalive commit
+    needs: sync
+    # keep the scheduled workflow alive: GitHub disables scheduled workflows
+    # in public repos after 60 days without any commit on the default branch.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - name: Touch timestamp and push
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          echo "last-sync: $(date -u '+%Y-%m-%dT%H:%M:%SZ')" > .last-sync
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .last-sync
+          if git diff --cached --quiet; then
+            echo "last-sync unchanged, skip commit"
+            exit 0
+          fi
+          git commit -m "keepalive: $(date -u '+%Y-%m-%d %H:%M UTC')"
+          git fetch --no-tags origin "+refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          git rebase "origin/$DEFAULT_BRANCH"
+          git push origin "HEAD:$DEFAULT_BRANCH"
