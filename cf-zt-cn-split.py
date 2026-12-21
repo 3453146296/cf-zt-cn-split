@@ -104,6 +104,21 @@ EXTRA_SINGLE = [
 # 脚本自动生成的 IPv4 条目统一用这个描述前缀，PRESERVE 靠它区分「手工条目」
 AUTO_DESC_PREFIX = 'CN IP'
 
+# 国内 API 域名补齐（Local Domain Fallback 只增不删，合并后并集写入）。
+# - .com/.chat 后缀未被 fallback 具体域名列表覆盖，必须显式加。
+# - .cn/.cn.cn 等如线上已配具体域名则幂等；未配的由本表补上。
+FALLBACK_EXTRA = [
+    # 直连实测最快且 DSH 免费池实际用的国内 API
+    'deepseek.com',        # api.deepseek.com
+    'stepfun.com',         # api.stepfun.com
+    'minimax.chat',        # api.minimax.chat
+    'volcengine.com',      # api.volcengine.com (火山方舟)
+    # .cn 整家（实测已有，幂等）
+    'moonshot.cn',         # api.moonshot.cn / api.kimi.moonshot.cn
+    'sensenova.cn',        # api.sensenova.cn
+    'aliyuncs.com',       # dashscope.aliyuncs.com
+]
+
 
 def env(key, default=""):
     """读环境变量并去掉首尾空白"""
@@ -266,6 +281,41 @@ def merge_entries(auto_routes, live_entries, use_extras, preserve):
     return payload
 
 
+def sync_fallback(purl):
+    """
+    把 LIVE fallback_domains 与 FALLBACK_EXTRA 并集（去重）写入该 profile 的
+    fallback_domains，然后回读验证。只增不删：保留线上已有条目。
+    purl 形如 .../devices/policy/exclude 或 .../devices/policy/{pid}/exclude
+    """
+    st, txt = api_call("GET", purl.replace("/exclude", "/fallback_domains"), token=env("CF_API_TOKEN"))
+    live = []
+    if st == 200:
+        try:
+            live = json.loads(txt).get("result") or []
+        except Exception:
+            live = []
+    cur = [e.get("suffix") for e in live if e.get("suffix")]
+    merged = list(dict.fromkeys(cur + FALLBACK_EXTRA))
+    body = [{"suffix": s} for s in merged]
+    st2, txt2 = api_call("PUT", purl.replace("/exclude", "/fallback_domains"), body=body, token=env("CF_API_TOKEN"))
+    if st2 not in (200, 204):
+        print("❌ fallback 写入失败 %s: %s" % (st2, (txt2 or "")[:300]))
+        return False
+    st3, txt3 = api_call("GET", purl.replace("/exclude", "/fallback_domains"), token=env("CF_API_TOKEN"))
+    got = []
+    if st3 == 200:
+        try:
+            got = [x.get("suffix") for x in (json.loads(txt3).get("result") or [])]
+        except Exception:
+            pass
+    missing = [s for s in FALLBACK_EXTRA if s not in got]
+    if missing:
+        print("❌ fallback 回读缺少 %s" % missing)
+        return False
+    print("✅ fallback 同步 %d 条（live=%d + extra=%d）→ 回读 %d 条" % (len(got), len(cur), len(FALLBACK_EXTRA), len(got)))
+    return True
+
+
 def main():
     token = env("CF_API_TOKEN")
     account = env("CF_ACCOUNT_ID")
@@ -343,6 +393,9 @@ def main():
         print("✅ %-14s 写入 %d 条（v4 %d / v6 %d）→ 回读线上 %d 条（IPv6 %d 条）"
               % (pname, len(payload), v4, v6, len(got), got_v6))
         ok += 1
+        if not sync_fallback(purl):
+            print("❌ %s fallback 同步失败" % pname)
+            continue
 
     print("🎯 共 %d/%d 个 profile 写入成功" % (ok, len(targets)))
     print("⏳ 客户端最长 10 分钟同步；之后用 warp-cli settings / Find-NetRoute 复测")
